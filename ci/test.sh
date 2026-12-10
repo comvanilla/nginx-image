@@ -30,7 +30,7 @@ t="$(nx -t 2>&1)" && pass "nginx -t on the example configuration" || fail "nginx
 docker run -d --name "$name" -p 127.0.0.1:18080:8080 -p 127.0.0.1:18443:8443 \
   -v "$work/certs:/etc/nginx/certs:ro" "$image" >/dev/null
 sleep 3
-uids="$(docker top "$name" -eo uid,comm | awk 'NR > 1 {print $1}' | sort -u | tr '\n' ' ')"
+uids="$(docker top "$name" -eo pid,uid,comm | awk 'NR > 1 {print $2}' | sort -u | tr '\n' ' ')"
 [ "$uids" = "8001 " ] && pass "every process runs as uid 8001" || fail "process uids: $uids"
 
 code="$(curl -sk -o "$work/body" -D "$work/headers" -w '%{http_code}' --resolve probe.example.test:18443:127.0.0.1 \
