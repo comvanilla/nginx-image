@@ -1,0 +1,67 @@
+# Every source of the image: version, URL and sha256. scripts/fetch-sources.sh downloads, checks the sha256 and, for
+# nginx and OpenSSL, the PGP signature against keys/. Renovate bumps the versions; .github/workflows/lock.yml then
+# refreshes the sha256 in the same pull request (the diff is reviewed before merge).
+
+# renovate: datasource=github-tags depName=nginx/nginx extractVersion=^release-(?<version>.+)$
+NGINX_VERSION=1.31.11
+NGINX_URL=https://nginx.org/download/nginx-${NGINX_VERSION}.tar.gz
+NGINX_SHA256=70a9423c0adb82c6092ce2aed7b724c0fb5a50ca15749b1be36f5d76eb19915e
+
+# renovate: datasource=github-releases depName=openssl/openssl extractVersion=^openssl-(?<version>.+)$
+OPENSSL_VERSION=4.1.1
+OPENSSL_URL=https://github.com/openssl/openssl/releases/download/openssl-${OPENSSL_VERSION}/openssl-${OPENSSL_VERSION}.tar.gz
+OPENSSL_SHA256=cb6a1080edd2f71fd0cf785d57df479fe67998aa166151f407cb50e50db8fc62
+
+# renovate: datasource=github-releases depName=PCRE2Project/pcre2 extractVersion=^pcre2-(?<version>.+)$
+PCRE2_VERSION=10.49
+PCRE2_URL=https://github.com/PCRE2Project/pcre2/releases/download/pcre2-${PCRE2_VERSION}/pcre2-${PCRE2_VERSION}.tar.gz
+PCRE2_SHA256=929f0b20e62879252a15886b06c89f1edef61a363cbd5826fb041080a5e557ae
+
+# renovate: datasource=github-releases depName=madler/zlib extractVersion=^v(?<version>.+)$
+ZLIB_VERSION=1.4
+ZLIB_URL=https://github.com/madler/zlib/releases/download/v${ZLIB_VERSION}/zlib-${ZLIB_VERSION}.tar.gz
+ZLIB_SHA256=02dd159783677a749c04adbdd02b55b8a2bcc7e054f51b76b549199a916ad584
+
+# The Lua pieces move together: the versions OpenResty ships in one release (util/mirror-tarballs of
+# openresty/openresty). lua-resty-core only works with the lua-nginx-module it was released with.
+# renovate: datasource=github-tags depName=openresty/luajit2 extractVersion=^v(?<version>2\.1-\d+)$ versioning=loose
+LUAJIT_VERSION=2.1-20261117
+LUAJIT_URL=https://github.com/openresty/luajit2/archive/refs/tags/v${LUAJIT_VERSION}.tar.gz
+LUAJIT_SHA256=dcc413a1bef46447cbd9172a38c02618c2bb9cb6b193c91d28ae197a347b693c
+
+# renovate: datasource=github-tags depName=openresty/lua-nginx-module extractVersion=^v(?<version>.+)$ versioning=loose
+LUA_NGINX_MODULE_VERSION=0.10.32rc8
+LUA_NGINX_MODULE_URL=https://github.com/openresty/lua-nginx-module/archive/refs/tags/v${LUA_NGINX_MODULE_VERSION}.tar.gz
+LUA_NGINX_MODULE_SHA256=9ff1b6383ac72a6eb528baf7819164c8d5f93e74d98c1354a893b51fb6354be3
+
+# renovate: datasource=github-tags depName=openresty/lua-resty-core extractVersion=^v(?<version>.+)$ versioning=loose
+LUA_RESTY_CORE_VERSION=0.1.35rc3
+LUA_RESTY_CORE_URL=https://github.com/openresty/lua-resty-core/archive/refs/tags/v${LUA_RESTY_CORE_VERSION}.tar.gz
+LUA_RESTY_CORE_SHA256=1f0ee96bd3a36786ab9b5f4b2d20a64708f411794577f7f742b83e3a1c7e2353
+
+# renovate: datasource=github-tags depName=openresty/lua-resty-lrucache extractVersion=^v(?<version>.+)$ versioning=loose
+LUA_RESTY_LRUCACHE_VERSION=0.15
+LUA_RESTY_LRUCACHE_URL=https://github.com/openresty/lua-resty-lrucache/archive/refs/tags/v${LUA_RESTY_LRUCACHE_VERSION}.tar.gz
+LUA_RESTY_LRUCACHE_SHA256=8cf1a22e0d5b8f35cb0b2e14c58fcb3aa505a8fb6e956817f0cdb1f06593f072
+
+# renovate: datasource=github-tags depName=openresty/lua-cjson versioning=loose
+LUA_CJSON_VERSION=2.1.0.20
+LUA_CJSON_URL=https://github.com/openresty/lua-cjson/archive/refs/tags/${LUA_CJSON_VERSION}.tar.gz
+LUA_CJSON_SHA256=a99fb872aa731274ac70453cd4e6b2e0e8fb978893063d512ca67c7c332510e1
+
+# ngx_brotli has no release since 2020: pinned to a commit of master, with the brotli library from its own release.
+# renovate: datasource=git-refs depName=https://github.com/google/ngx_brotli currentValue=master
+NGX_BROTLI_VERSION=53e0fb55f250f48fe80c0ddbf6c0f7103cdbaae1
+NGX_BROTLI_URL=https://github.com/google/ngx_brotli/archive/${NGX_BROTLI_VERSION}.tar.gz
+NGX_BROTLI_SHA256=27a4352dae4ba4922f9f013f3f0d02359aceeef2701872efa42849c3ba05457a
+
+# renovate: datasource=github-releases depName=google/brotli extractVersion=^v(?<version>.+)$
+BROTLI_VERSION=1.2.1
+BROTLI_URL=https://github.com/google/brotli/archive/refs/tags/v${BROTLI_VERSION}.tar.gz
+BROTLI_SHA256=98d35d11a78dc453aebb7d10c3748f3f73ff78c8267c0dc697b8631f67bf7e8f
+
+# CrowdSec nginx bouncer: Lua library (lua-cs-bouncer) with lua-resty-http and lua-resty-string bundled.
+# renovate: datasource=github-releases depName=crowdsecurity/cs-nginx-bouncer extractVersion=^v(?<version>.+)$
+CS_NGINX_BOUNCER_VERSION=1.2.6
+CS_NGINX_BOUNCER_URL=https://github.com/crowdsecurity/cs-nginx-bouncer/releases/download/v${CS_NGINX_BOUNCER_VERSION}/crowdsec-nginx-bouncer.tgz
+CS_NGINX_BOUNCER_SHA256=17ea1e5a4805dd292263dd62a07409a9dfcbd4e9a4b62beca2c15abcda7227ae

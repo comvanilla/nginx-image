@@ -1,0 +1,18 @@
+name: build
+# Builds the image and runs ci/test.sh on every pull request; on main, also publishes, attests and releases.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v5
+      - name: Build
+        run: docker build -t nginx-under-test .
+      - name: Test
+        run: ci/test.sh nginx-under-test
