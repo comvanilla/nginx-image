@@ -58,6 +58,11 @@ RUN set -eu; mkdir -p /out/etc/nginx/conf.d /out/etc/crowdsec/bouncers /out/var/
       /out/usr/local/lib; \
     cp /usr/sbin/nginx /out/usr/sbin/; cp -a /usr/local/lib/libluajit-5.1.so* /usr/local/lib/lua /out/usr/local/lib/; \
     cp /src/NGINX/conf/mime.types /out/etc/nginx/; \
+    # libcrypt (glibc's crypt() moved out of libc) is not in the distroless base: copy it with its package record,
+    # the way distroless records packages, so scanners still see its version.
+    mkdir -p /out/usr/lib/x86_64-linux-gnu /out/var/lib/dpkg/status.d; \
+    cp -a /usr/lib/x86_64-linux-gnu/libcrypt.so.1* /out/usr/lib/x86_64-linux-gnu/; \
+    dpkg-query -s libcrypt1 > /out/var/lib/dpkg/status.d/libcrypt1; \
     chown -R 8001:8001 /out/var/log/nginx /out/tmp/nginx; chmod 1777 /out/tmp
 COPY conf/nginx.conf conf/crowdsec.conf /out/etc/nginx/
 COPY conf/conf.d/ /out/etc/nginx/conf.d/
