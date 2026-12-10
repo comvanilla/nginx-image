@@ -1,0 +1,59 @@
+{
+  "$schema": "https://docs.renovatebot.com/renovate-schema.json",
+  "extends": [
+    "config:recommended",
+    "docker:pinDigests"
+  ],
+  "automerge": false,
+  "dependencyDashboard": true,
+  "dockerfile": {
+    "managerFilePatterns": [
+      "/(^|/)Dockerfile$/",
+      "/^images/.+\\.Dockerfile$/"
+    ]
+  },
+  "customManagers": [
+    {
+      "customType": "regex",
+      "description": "Released sources in sources.lock; lock.yml refreshes the sha256",
+      "managerFilePatterns": [
+        "/^sources\\.lock$/"
+      ],
+      "matchStrings": [
+        "# renovate: datasource=(?<datasource>github-(tags|releases)) depName=(?<depName>\\S+)( extractVersion=(?<extractVersion>\\S+))?( versioning=(?<versioning>\\S+))?\\n[A-Z0-9_]+_VERSION=(?<currentValue>\\S+)"
+      ]
+    },
+    {
+      "customType": "regex",
+      "description": "Sources pinned to a commit (ngx_brotli)",
+      "managerFilePatterns": [
+        "/^sources\\.lock$/"
+      ],
+      "datasourceTemplate": "git-refs",
+      "matchStrings": [
+        "# renovate: datasource=git-refs depName=(?<depName>\\S+) currentValue=(?<currentValue>\\S+)\\n[A-Z0-9_]+_VERSION=(?<currentDigest>[0-9a-f]{40})"
+      ]
+    }
+  ],
+  "packageRules": [
+    {
+      "description": "nginx: mainline only (odd minor)",
+      "matchPackageNames": [
+        "nginx/nginx"
+      ],
+      "allowedVersions": "/^1\\.\\d*[13579]\\.\\d+$/"
+    },
+    {
+      "description": "The OpenResty Lua pieces move together",
+      "matchPackageNames": [
+        "openresty/luajit2",
+        "openresty/lua-nginx-module",
+        "openresty/lua-resty-core",
+        "openresty/lua-resty-lrucache",
+        "openresty/lua-cjson"
+      ],
+      "groupName": "openresty lua",
+      "ignoreUnstable": false
+    }
+  ]
+}

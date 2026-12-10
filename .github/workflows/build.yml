@@ -1,5 +1,7 @@
 name: build
-# Builds the image and runs ci/test.sh on every pull request; on main, also publishes, attests and releases.
+# Every pull request: build the image and run ci/test.sh (a Renovate pull request first gets its sha256 refreshed).
+# main: also publish to GHCR, attest, and release images.env + SHA256SUMS, unless the recipe is the one already
+# released.
 on:
   pull_request:
   push:
@@ -7,12 +9,128 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: false
+env:
+  IMAGE: ghcr.io/comvanilla/nginx
 jobs:
   build:
     runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
+        with:
+          # Renovate branches are checked out by name so the sha256 refresh can be pushed back; everything else
+          # (including pull requests from forks, which get a read-only token) builds the default ref
+          ref: ${{ startsWith(github.event.pull_request.head.ref, 'renovate/') && github.event.pull_request.head.ref || '' }}
+
+      - name: Refresh sha256 of the sources Renovate bumped
+        if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'renovate/')
+        run: |
+          changed="$(scripts/refresh-lock.sh)"
+          if [ -n "$changed" ]; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git commit -am "Refresh sha256: $(echo $changed | tr ' ' ',')"
+            git push
+          fi
+
+      - name: Recipe digest (every file that shapes the image)
+        id: recipe
+        run: |
+          sum="$(git ls-files -z Dockerfile sources.lock keys conf scripts images | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
+          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+          . <(grep -E '^NGINX_VERSION=' sources.lock)
+          echo "nginx=$NGINX_VERSION" >> "$GITHUB_OUTPUT"
+
       - name: Build
-        run: docker build -t nginx-under-test .
+        run: docker build --pull -t nginx-under-test .
+
       - name: Test
         run: ci/test.sh nginx-under-test
+
+      - name: Already released?
+        id: released
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RECIPE: ${{ steps.recipe.outputs.sha256 }}
+        run: |
+          last="$(gh release list --limit 1 --exclude-drafts --json tagName -q '.[0].tagName')"
+          same=false
+          if [ -n "$last" ] && gh release download "$last" -p images.env -O - | grep -qx "RECIPE_SHA256=$RECIPE"; then
+            same=true
+            echo "Recipe $RECIPE already released as $last: nothing to publish."
+          fi
+          echo "same=$same" >> "$GITHUB_OUTPUT"
+
+      - name: Push to GHCR
+        id: push
+        if: github.ref == 'refs/heads/main' && steps.released.outputs.same == 'false'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NGINX: ${{ steps.recipe.outputs.nginx }}
+        run: |
+          tag="$NGINX-$(date -u +%Y%m%d%H%M)"
+          echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
+          docker tag nginx-under-test "$IMAGE:$tag"
+          docker push "$IMAGE:$tag"
+          digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$tag" | cut -d@ -f2)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "digest=$digest" >> "$GITHUB_OUTPUT"
+
+      - name: Attest the image
+        if: steps.push.outputs.digest != ''
+        uses: actions/attest@v4
+        with:
+          subject-name: ${{ env.IMAGE }}
+          subject-digest: ${{ steps.push.outputs.digest }}
+          push-to-registry: true
+
+      - name: Release files
+        if: steps.push.outputs.digest != ''
+        env:
+          NGINX: ${{ steps.recipe.outputs.nginx }}
+          DIGEST: ${{ steps.push.outputs.digest }}
+          RECIPE: ${{ steps.recipe.outputs.sha256 }}
+        run: |
+          mkdir -p "$RUNNER_TEMP/release"
+          ref() { sed -n 's/^FROM \(.*\):[^:@]*@\(sha256:[0-9a-f]*\)$/\1@\2/p' "$1"; }
+          {
+            echo "NGINX_VERSION=$NGINX"
+            echo "NGINX_IMAGE=$IMAGE@$DIGEST"
+            echo "CROWDSEC_IMAGE=$(ref images/crowdsec.Dockerfile)"
+            echo "LEGO_IMAGE=$(ref images/lego.Dockerfile)"
+            echo "RECIPE_COMMIT=$GITHUB_SHA"
+            echo "RECIPE_SHA256=$RECIPE"
+          } > "$RUNNER_TEMP/release/images.env"
+          grep -c '=.\+' "$RUNNER_TEMP/release/images.env" | grep -qx 6
+          (cd "$RUNNER_TEMP/release" && sha256sum images.env > SHA256SUMS)
+          cat "$RUNNER_TEMP/release/images.env"
+
+      - name: Attest the release files
+        if: steps.push.outputs.digest != ''
+        uses: actions/attest@v4
+        with:
+          subject-path: |
+            ${{ runner.temp }}/release/images.env
+            ${{ runner.temp }}/release/SHA256SUMS
+
+      - name: Publish the release and keep the 20 newest
+        if: steps.push.outputs.digest != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.push.outputs.tag }}
+        run: |
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" \
+            --notes "Built from $GITHUB_SHA. Image ${IMAGE}@$(sed -n 's/^NGINX_IMAGE=.*@//p' "$RUNNER_TEMP/release/images.env")." \
+            "$RUNNER_TEMP"/release/*
+          cutoff="$(date -u -d '90 days ago' +%Y-%m-%dT%H:%M:%SZ)"
+          gh release list --limit 200 --exclude-drafts --json tagName,createdAt \
+            -q ".[20:][] | select(.createdAt < \"$cutoff\") | .tagName" |
+            while read -r old; do gh release delete "$old" --yes --cleanup-tag; done
