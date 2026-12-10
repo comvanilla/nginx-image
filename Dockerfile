@@ -17,7 +17,9 @@ RUN set -eu; . ./sources.lock; for n in NGINX OPENSSL PCRE2 ZLIB LUAJIT LUA_NGIN
       LUA_RESTY_LRUCACHE LUA_CJSON NGX_BROTLI BROTLI CS_NGINX_BOUNCER; do \
       mkdir -p "/src/$n" && tar -xzf "/src/dl/$n.tar.gz" -C "/src/$n" --strip-components=1; done; \
     rmdir /src/NGX_BROTLI/deps/brotli 2>/dev/null || rm -rf /src/NGX_BROTLI/deps/brotli; \
-    ln -s /src/BROTLI /src/NGX_BROTLI/deps/brotli
+    ln -s /src/BROTLI /src/NGX_BROTLI/deps/brotli; \
+    # module directories under their project names, so `nginx -V` says which modules are built in
+    ln -s /src/NGX_BROTLI /src/ngx_brotli; ln -s /src/LUA_NGINX_MODULE /src/lua-nginx-module
 
 # LuaJIT (OpenResty branch) into /usr/local; nginx links it dynamically.
 RUN make -C /src/LUAJIT -j"$(nproc)" PREFIX=/usr/local && make -C /src/LUAJIT install PREFIX=/usr/local
@@ -40,7 +42,7 @@ RUN set -eu; cd /src/NGINX; \
       --with-http_ssl_module --with-http_v2_module --with-http_v3_module --with-http_realip_module \
       --with-http_stub_status_module --with-http_gzip_static_module --with-threads --with-file-aio \
       --with-compat \
-      --add-module=/src/LUA_NGINX_MODULE --add-module=/src/NGX_BROTLI \
+      --add-module=/src/lua-nginx-module --add-module=/src/ngx_brotli \
       --with-cc-opt='-O2 -fstack-protector-strong -D_FORTIFY_SOURCE=2 -fPIC' \
       --with-ld-opt='-Wl,-rpath,/usr/local/lib -Wl,-z,relro -Wl,-z,now -Wl,-E -pie'; \
     make -j"$(nproc)" && make install
