@@ -2,7 +2,8 @@
   "$schema": "https://docs.renovatebot.com/renovate-schema.json",
   "extends": [
     "config:recommended",
-    "docker:pinDigests"
+    "docker:pinDigests",
+    "helpers:pinGitHubActionDigests"
   ],
   "automerge": false,
   "dependencyDashboard": true,
@@ -15,7 +16,7 @@
   "customManagers": [
     {
       "customType": "regex",
-      "description": "Released sources in sources.lock; lock.yml refreshes the sha256",
+      "description": "Released sources in sources.lock; build.yml (job refresh) refreshes the sha256",
       "managerFilePatterns": [
         "/^sources\\.lock$/"
       ],

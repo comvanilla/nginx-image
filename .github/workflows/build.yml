@@ -1,7 +1,10 @@
 name: build
-# Every pull request: build the image and run ci/test.sh (a Renovate pull request first gets its sha256 refreshed).
-# main: also publish to GHCR, attest, and release images.env + SHA256SUMS, unless the recipe is the one already
-# released.
+# Every pull request and main: build the image and run the proofs (job test, read-only token). A Renovate pull
+# request first gets its sha256 refreshed (job refresh, the only one that writes to the repository). main: publish to
+# GHCR, attest, and release images.env + SHA256SUMS (job release, the only one that writes packages and attestations),
+# unless the recipe is the one already released. When only the companion images (images/) changed, the release reuses
+# the nginx image of the previous release instead of pushing a rebuild of the same recipe.
+# Actions are pinned by commit SHA (Renovate keeps them current).
 on:
   pull_request:
   push:
@@ -15,25 +18,20 @@ concurrency:
 env:
   IMAGE: ghcr.io/comvanilla/nginx
 jobs:
-  build:
+  refresh:
+    if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'renovate/')
     runs-on: ubuntu-24.04
     permissions:
       contents: write
-      packages: write
-      id-token: write
-      attestations: write
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          # Renovate branches are checked out by name so the sha256 refresh can be pushed back; everything else
-          # (including pull requests from forks, which get a read-only token) builds the default ref
-          ref: ${{ startsWith(github.event.pull_request.head.ref, 'renovate/') && github.event.pull_request.head.ref || '' }}
+          ref: ${{ github.event.pull_request.head.ref }}
 
       - name: Proofs of the sha256 refresh (offline)
         run: ci/test-refresh-lock.sh
 
       - name: Refresh sha256 of the sources Renovate bumped
-        if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'renovate/')
         run: |
           # the bumped sources are the ones whose version or URL differs from main
           git fetch -q --depth 1 origin main:refs/remotes/origin/main
@@ -45,11 +43,30 @@ jobs:
             git push
           fi
 
-      - name: Recipe digest (every file that shapes the image)
+  test:
+    needs: refresh
+    # runs after refresh when there is one, on its own otherwise
+    if: always() && (needs.refresh.result == 'success' || needs.refresh.result == 'skipped')
+    runs-on: ubuntu-24.04
+    outputs:
+      recipe: ${{ steps.recipe.outputs.sha256 }}
+      nginx_recipe: ${{ steps.recipe.outputs.nginx_sha256 }}
+      nginx: ${{ steps.recipe.outputs.nginx }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # a Renovate branch is built at its tip (after the refresh commit); everything else at the event's ref
+          ref: ${{ startsWith(github.event.pull_request.head.ref, 'renovate/') && github.event.pull_request.head.ref || '' }}
+
+      - name: Proofs of the sha256 refresh (offline)
+        run: ci/test-refresh-lock.sh
+
+      - name: Recipe digests (every file that shapes the release; the files that shape the nginx image)
         id: recipe
         run: |
-          sum="$(git ls-files -z Dockerfile sources.lock keys conf scripts images | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1)"
-          echo "sha256=$sum" >> "$GITHUB_OUTPUT"
+          digest() { git ls-files -z "$@" | sort -z | xargs -0 sha256sum | sha256sum | cut -d' ' -f1; }
+          echo "sha256=$(digest Dockerfile sources.lock keys conf scripts images)" >> "$GITHUB_OUTPUT"
+          echo "nginx_sha256=$(digest Dockerfile sources.lock keys conf scripts)" >> "$GITHUB_OUTPUT"
           . <(grep -E '^NGINX_VERSION=' sources.lock)
           echo "nginx=$NGINX_VERSION" >> "$GITHUB_OUTPUT"
 
@@ -59,39 +76,83 @@ jobs:
       - name: Test
         run: ci/test.sh nginx-under-test
 
-      - name: Already released?
-        id: released
+      - name: Keep the tested image for the release
         if: github.ref == 'refs/heads/main'
+        run: docker save nginx-under-test | gzip > "$RUNNER_TEMP/image.tar.gz"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: github.ref == 'refs/heads/main'
+        with:
+          name: image
+          path: ${{ runner.temp }}/image.tar.gz
+          retention-days: 1
+
+  release:
+    needs: test
+    if: always() && needs.test.result == 'success' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    env:
+      RECIPE: ${{ needs.test.outputs.recipe }}
+      NGINX_RECIPE: ${{ needs.test.outputs.nginx_recipe }}
+      NGINX: ${{ needs.test.outputs.nginx }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Already released? Same nginx recipe as the last release?
+        id: released
         env:
           GH_TOKEN: ${{ github.token }}
-          RECIPE: ${{ steps.recipe.outputs.sha256 }}
         run: |
           last="$(gh release list --limit 1 --exclude-drafts --json tagName -q '.[0].tagName')"
-          same=false
-          if [ -n "$last" ] && gh release download "$last" -p images.env -O - | grep -qx "RECIPE_SHA256=$RECIPE"; then
-            same=true
-            echo "Recipe $RECIPE already released as $last: nothing to publish."
+          same=false; reuse=""
+          if [ -n "$last" ]; then
+            prev="$(gh release download "$last" -p images.env -O -)"
+            if grep -qx "RECIPE_SHA256=$RECIPE" <<<"$prev"; then
+              same=true
+              echo "Recipe $RECIPE already released as $last: nothing to publish."
+            elif grep -qx "NGINX_RECIPE_SHA256=$NGINX_RECIPE" <<<"$prev"; then
+              reuse="$(sed -n 's/^NGINX_IMAGE=.*@//p' <<<"$prev")"
+              echo "nginx recipe unchanged since $last: reusing its image $reuse."
+            fi
           fi
           echo "same=$same" >> "$GITHUB_OUTPUT"
+          echo "reuse=$reuse" >> "$GITHUB_OUTPUT"
 
-      - name: Push to GHCR
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        if: steps.released.outputs.same == 'false' && steps.released.outputs.reuse == ''
+        with:
+          name: image
+          path: ${{ runner.temp }}
+
+      - name: Push the tested image to GHCR
         id: push
-        if: github.ref == 'refs/heads/main' && steps.released.outputs.same == 'false'
+        if: steps.released.outputs.same == 'false'
         env:
           GH_TOKEN: ${{ github.token }}
-          NGINX: ${{ steps.recipe.outputs.nginx }}
+          REUSE: ${{ steps.released.outputs.reuse }}
         run: |
           tag="$NGINX-$(date -u +%Y%m%d%H%M)"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          if [ -n "$REUSE" ]; then
+            echo "digest=$REUSE" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          gunzip -c "$RUNNER_TEMP/image.tar.gz" | docker load
           echo "$GH_TOKEN" | docker login ghcr.io -u "$GITHUB_ACTOR" --password-stdin
           docker tag nginx-under-test "$IMAGE:$tag"
           docker push "$IMAGE:$tag"
           digest="$(docker image inspect --format '{{index .RepoDigests 0}}' "$IMAGE:$tag" | cut -d@ -f2)"
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
           echo "digest=$digest" >> "$GITHUB_OUTPUT"
+          echo "pushed=true" >> "$GITHUB_OUTPUT"
 
       - name: Attest the image
-        if: steps.push.outputs.digest != ''
-        uses: actions/attest@v4
+        if: steps.push.outputs.pushed == 'true'
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-name: ${{ env.IMAGE }}
           subject-digest: ${{ steps.push.outputs.digest }}
@@ -100,9 +161,7 @@ jobs:
       - name: Release files
         if: steps.push.outputs.digest != ''
         env:
-          NGINX: ${{ steps.recipe.outputs.nginx }}
           DIGEST: ${{ steps.push.outputs.digest }}
-          RECIPE: ${{ steps.recipe.outputs.sha256 }}
         run: |
           mkdir -p "$RUNNER_TEMP/release"
           ref() { sed -n 's/^FROM \(.*\):[^:@]*@\(sha256:[0-9a-f]*\)$/\1@\2/p' "$1"; }
@@ -113,14 +172,15 @@ jobs:
             echo "LEGO_IMAGE=$(ref images/lego.Dockerfile)"
             echo "RECIPE_COMMIT=$GITHUB_SHA"
             echo "RECIPE_SHA256=$RECIPE"
+            echo "NGINX_RECIPE_SHA256=$NGINX_RECIPE"
           } > "$RUNNER_TEMP/release/images.env"
-          grep -c '=.\+' "$RUNNER_TEMP/release/images.env" | grep -qx 6
+          grep -c '=.\+' "$RUNNER_TEMP/release/images.env" | grep -qx 7
           (cd "$RUNNER_TEMP/release" && sha256sum images.env > SHA256SUMS)
           cat "$RUNNER_TEMP/release/images.env"
 
       - name: Attest the release files
         if: steps.push.outputs.digest != ''
-        uses: actions/attest@v4
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
         with:
           subject-path: |
             ${{ runner.temp }}/release/images.env
