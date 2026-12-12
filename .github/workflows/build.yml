@@ -29,10 +29,15 @@ jobs:
           # (including pull requests from forks, which get a read-only token) builds the default ref
           ref: ${{ startsWith(github.event.pull_request.head.ref, 'renovate/') && github.event.pull_request.head.ref || '' }}
 
+      - name: Proofs of the sha256 refresh (offline)
+        run: ci/test-refresh-lock.sh
+
       - name: Refresh sha256 of the sources Renovate bumped
         if: github.event_name == 'pull_request' && startsWith(github.event.pull_request.head.ref, 'renovate/')
         run: |
-          changed="$(scripts/refresh-lock.sh)"
+          # the bumped sources are the ones whose version or URL differs from main
+          git fetch -q --depth 1 origin main:refs/remotes/origin/main
+          changed="$(scripts/refresh-lock.sh origin/main)"
           if [ -n "$changed" ]; then
             git config user.name "github-actions[bot]"
             git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
