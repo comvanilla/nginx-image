@@ -1,6 +1,6 @@
 # Every source of the image: version, URL and sha256. scripts/fetch-sources.sh downloads, checks the sha256 and, for
-# nginx and OpenSSL, the PGP signature against keys/. Renovate bumps the versions; .github/workflows/lock.yml then
-# refreshes the sha256 in the same pull request (the diff is reviewed before merge).
+# nginx and OpenSSL, the PGP signature against keys/. Renovate bumps the versions; .github/workflows/build.yml (job refresh)
+# then refreshes the sha256 of the bumped sources in the same pull request (the diff is reviewed before merge).
 
 # renovate: datasource=github-tags depName=nginx/nginx extractVersion=^release-(?<version>.+)$
 NGINX_VERSION=1.31.11
